@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write             # nécessaire pour commiter seen.json
 
+concurrency:
+  group: daily-digest         # évite deux exécutions en même temps
+  cancel-in-progress: false
+
 jobs:
   digest:
     runs-on: ubuntu-latest
@@ -27,8 +31,7 @@ jobs:
         run: python main.py
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
-          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           EMAIL_RECIPIENT: ${{ secrets.EMAIL_RECIPIENT }}
 
       - name: Sauvegarder seen.json

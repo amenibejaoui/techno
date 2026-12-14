@@ -2,3 +2,4 @@ langgraph
 feedparser
 groq
 pydantic
+requests

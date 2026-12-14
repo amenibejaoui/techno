@@ -17,14 +17,18 @@ graph TD;
 ```
 
 ## Stack
-LangGraph · Groq (`openai/gpt-oss-120b`) · Pydantic (sorties structurées) · feedparser · smtplib · GitHub Actions
+LangGraph · Groq (`openai/gpt-oss-120b`) · Pydantic (sorties structurées) · feedparser · Resend (API email HTTPS) · GitHub Actions
+
+## Pourquoi Resend et pas Gmail ?
+Le SMTP (Gmail) est bloqué depuis les runners GitHub Actions : la connexion est coupée avant l'authentification. Une API HTTPS n'a pas ce problème.
 
 ## Installation
 1. Fork ou clone ce dépôt.
-2. Crée une clé Groq (console.groq.com) et un **mot de passe d'application Gmail** (myaccount.google.com/apppasswords, validation en 2 étapes requise).
-3. Dans *Settings → Secrets and variables → Actions*, ajoute :
-   `GROQ_API_KEY`, `EMAIL_SENDER`, `EMAIL_PASSWORD`, `EMAIL_RECIPIENT`.
-4. Onglet *Actions* → *daily-digest* → *Run workflow* pour tester.
+2. Crée une clé Groq (console.groq.com).
+3. Crée un compte sur resend.com **avec l'adresse où tu veux recevoir le digest**, puis une clé API (`re_...`).
+4. Dans *Settings → Secrets and variables → Actions*, ajoute :
+   `GROQ_API_KEY`, `RESEND_API_KEY`, `EMAIL_RECIPIENT` (= l'email de ton compte Resend).
+5. Onglet *Actions* → *daily-digest* → *Run workflow* pour tester.
 
 ## Personnaliser
 Dans `main.py` : `SOURCES` (flux RSS), `INTERESTS` (tes sujets), `MIN_SCORE`, `MAX_ARTICLES`, `MODEL`.
@@ -32,10 +36,10 @@ Dans `main.py` : `SOURCES` (flux RSS), `INTERESTS` (tes sujets), `MIN_SCORE`, `M
 ## Lancer en local
 ```bash
 pip install -r requirements.txt
-export GROQ_API_KEY=... EMAIL_SENDER=... EMAIL_PASSWORD=... EMAIL_RECIPIENT=...
+export GROQ_API_KEY=... RESEND_API_KEY=... EMAIL_RECIPIENT=...
 python main.py
 ```
-Sans les variables email, le digest est simplement affiché dans le terminal.
+Sans les variables Resend, le digest est simplement affiché dans le terminal.
 
 ## Notes
 - `seen.json` mémorise les liens déjà traités ; il est commité automatiquement par le workflow.

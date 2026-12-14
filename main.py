@@ -1,9 +1,7 @@
 """Veille techno automatique : RSS -> LLM (Groq) -> digest par email, orchestré avec LangGraph."""
-import os, json, re, time, html, smtplib, ssl
+import os, json, re, time, html, requests
 from datetime import datetime, timedelta, timezone
 from typing import TypedDict, List, Literal
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 
 import feedparser
 from groq import Groq, NotFoundError
@@ -17,13 +15,12 @@ def get_secret(name):
 GROQ_API_KEY = get_secret("GROQ_API_KEY")
 if not GROQ_API_KEY:
     raise SystemExit("GROQ_API_KEY manquante (Settings > Secrets and variables > Actions)")
-EMAIL_SENDER = get_secret("EMAIL_SENDER")               # optionnel : ton adresse Gmail
-EMAIL_PASSWORD = get_secret("EMAIL_PASSWORD")           # optionnel : mot de passe d'application
-EMAIL_RECIPIENT = get_secret("EMAIL_RECIPIENT") or EMAIL_SENDER
-SMTP_HOST, SMTP_PORT = "smtp.gmail.com", 465
+RESEND_API_KEY = get_secret("RESEND_API_KEY")           # clé API Resend (envoi par HTTPS)
+EMAIL_RECIPIENT = get_secret("EMAIL_RECIPIENT")         # doit être l'email du compte Resend
+EMAIL_FROM = "Veille techno <onboarding@resend.dev>"
 
 # --- Paramètres modifiables ---
-MODEL = "openai/gpt-oss-120b"   # alternative : "qwen/qwen3.6-27b". Les modèles Groq changent : voir la cellule de vérification ci-dessous
+MODEL = "openai/gpt-oss-120b"   # les modèles Groq changent : liste sur console.groq.com/docs/models
 HOURS_BACK = 48
 MAX_PER_SOURCE = 15
 MIN_SCORE = 3
@@ -38,7 +35,6 @@ MLOps, outils open-source pour développeurs, sécurité de l'IA, nouveaux modè
 THEMES = ["LLM & Modèles", "Agents & RAG", "MLOps & Outils", "Recherche", "Sécurité", "Autre"]
 
 client = Groq(api_key=GROQ_API_KEY)
-print("Configuration OK")
 
 SOURCES = {
     "arXiv cs.CL":      "https://rss.arxiv.org/rss/cs.CL",
@@ -46,7 +42,6 @@ SOURCES = {
     "Hacker News":      "https://hnrss.org/frontpage?points=150",
     "HuggingFace Blog": "https://huggingface.co/blog/feed.xml",
 }
-print(f"{len(SOURCES)} sources configurées")
 
 class State(TypedDict):
     articles: List[dict]
@@ -71,8 +66,8 @@ def call_llm_json(system: str, user: str, retries: int = 4) -> dict:
         except NotFoundError:
             # Inutile de réessayer : le modèle n'existe plus chez Groq
             raise RuntimeError(
-                f"Modèle introuvable : '{MODEL}'. Lance la cellule 'modèles disponibles' "
-                "et copie un identifiant dans la variable MODEL."
+                f"Modèle introuvable : '{MODEL}'. Vérifie la liste des modèles sur "
+                "console.groq.com/docs/models et corrige la variable MODEL."
             )
         except Exception as e:
             wait = 2 ** (attempt + 1)
@@ -230,44 +225,33 @@ def compose_digest(state: State) -> dict:
     print(f"[compose] digest composé ({len(state['articles'])} articles)")
     return {"digest": "".join(h), "digest_text": "\n".join(t)}
 
-def smtp_connect():
-    # Essaie 587 (STARTTLS) puis 465 (SSL). Renvoie une connexion authentifiée.
-    ctx = ssl.create_default_context()
-    errors = []
-    for port in (587, 465):
-        try:
-            if port == 587:
-                server = smtplib.SMTP(SMTP_HOST, port, timeout=30)
-                server.starttls(context=ctx)
-            else:
-                server = smtplib.SMTP_SSL(SMTP_HOST, port, timeout=30, context=ctx)
-            server.login(EMAIL_SENDER, EMAIL_PASSWORD)
-            return server
-        except smtplib.SMTPAuthenticationError:
-            raise  # inutile d'essayer l'autre port : c'est le mot de passe
-        except Exception as e:
-            errors.append(f"port {port} : {type(e).__name__}: {e}")
-    raise ConnectionError(" | ".join(errors))
-
-
 def send_digest(state: State) -> dict:
-    if not (EMAIL_SENDER and EMAIL_PASSWORD and EMAIL_RECIPIENT):
-        print("[send] Email non configuré : affichage local\n")
+    if not (RESEND_API_KEY and EMAIL_RECIPIENT):
+        print("[send] Resend non configuré : affichage local\n")
         print(state["digest_text"])
         return {}
 
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = f"📰 Veille techno du {datetime.now().strftime('%d/%m/%Y')}"
-    msg["From"] = EMAIL_SENDER
-    msg["To"] = EMAIL_RECIPIENT
-    msg.attach(MIMEText(state["digest_text"], "plain", "utf-8"))
-    msg.attach(MIMEText(state["digest"], "html", "utf-8"))
-
+    payload = {
+        "from": EMAIL_FROM,
+        "to": [EMAIL_RECIPIENT],
+        "subject": f"📰 Veille techno du {datetime.now().strftime('%d/%m/%Y')}",
+        "html": state["digest"],
+        "text": state["digest_text"],
+    }
     try:
-        server = smtp_connect()
-        server.sendmail(EMAIL_SENDER, [EMAIL_RECIPIENT], msg.as_string())
-        server.quit()
-        print(f"[send] Digest envoyé à {EMAIL_RECIPIENT} ✅")
+        r = requests.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {RESEND_API_KEY}",
+                "Content-Type": "application/json",
+                "User-Agent": "veille-techno/1.0",
+            },
+            json=payload,
+            timeout=30,
+        )
+        if r.status_code >= 400:
+            raise RuntimeError(f"Resend a répondu HTTP {r.status_code} : {r.text}")
+        print(f"[send] Digest envoyé à {EMAIL_RECIPIENT} ✅ (id : {r.json().get('id')})")
         return {}
     except Exception as e:
         # Sauvegarde de secours, puis échec visible dans GitHub Actions (rien n'est marqué comme vu)
