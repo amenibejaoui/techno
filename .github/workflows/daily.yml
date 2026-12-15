@@ -2,7 +2,7 @@ name: daily-digest
 
 on:
   schedule:
-    - cron: "0 11 * * *"      # tous les jours à 07:00 UTC
+       - cron: "0 11 * * *"      # tous les jours à 12:00 heure de Tunis (11:00 UTC) # tous les jours à 07:00 UTC
   workflow_dispatch:          # lancement manuel depuis l'onglet Actions
 
 permissions:
